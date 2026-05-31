@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0,user-scalable=no">
+<title>Realtime Rider Tracker</title>
+<link rel="icon" href="https://i.ibb.co/0pNmcP53/TECH-FORCE-Logo.png">
+
+<link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css">
+<link rel="stylesheet" href="https://unpkg.com/leaflet-routing-machine/dist/leaflet-routing-machine.css">
+
+<style>
+*{margin:0;padding:0;box-sizing:border-box;font-family:Arial,sans-serif}
+body{height:100vh;overflow:hidden;background:#050816}
+#map{width:100%;height:100vh}
+
+#welcomeScreen{
+position:fixed;inset:0;z-index:100000;background:#020617;
+display:flex;align-items:center;justify-content:center;color:white;text-align:center
+}
+.welcome-box{
+width:90%;max-width:380px;padding:25px;border-radius:25px;
+background:#07111f;border:1px solid #00f5ff;box-shadow:0 0 35px #00f5ff66
+}
+.welcome-box h1{color:#00f5ff;margin-bottom:10px}
+.welcome-box button{
+margin-top:18px;width:100%;padding:14px;border:none;border-radius:14px;
+background:linear-gradient(135deg,#00f5ff,#00ff88);font-weight:bold;cursor:pointer
+}
+
+.popup{
+position:fixed;inset:0;background:rgba(0,0,0,.82);z-index:99999;
+display:none;justify-content:center;align-items:center
+}
+.popup-box{
+width:90%;max-width:390px;background:#07111f;color:white;padding:22px;
+border-radius:22px;border:1px solid #00f5ff;box-shadow:0 0 30px #00f5ff66;text-align:center
+}
+.popup-box h2{color:#00f5ff;margin-bottom:12px}
+.popup-box input,.popup-box select{
+width:100%;margin:7px 0;padding:12px;border-radius:12px;border:1px solid #00f5ff;
+background:#020617;color:white;outline:none
+}
+.popup-box button,.top-panel button,.rider-card button{
+padding:11px;border:none;border-radius:12px;
+background:linear-gradient(135deg,#00f5ff,#00ff88);font-weight:bold;cursor:pointer
+}
+.popup-box button{width:100%;margin-top:8px}
+#qrcode{background:white;padding:10px;margin:10px auto;width:max-content}
+
+.top-panel{
+position:fixed;top:15px;left:15px;right:15px;z-index:9999;max-width:430px;
+background:rgba(8,12,25,.88);color:white;padding:14px;border-radius:18px;
+border:1px solid rgba(0,255,255,.35)
+}
+.top-panel h2{font-size:18px;color:#00f5ff;margin-bottom:6px}
+.status{font-size:13px;color:#c7f9ff;margin-top:8px}
+
+.rider-list{
+position:fixed;bottom:15px;left:15px;z-index:9999;width:320px;max-height:300px;
+overflow-y:auto;background:rgba(8,12,25,.92);color:white;border-radius:18px;
+padding:12px;border:1px solid rgba(0,255,255,.35)
+}
+.rider-card{background:rgba(255,255,255,.08);margin:8px 0;padding:10px;border-radius:14px}
+.rider-card b{color:#00f5ff}.rider-card small{color:#bbb}
+.rider-card button{width:100%;margin-top:8px}
+
+@media(max-width:600px){
+.top-panel{max-width:none}
+.rider-list{width:calc(100% - 30px)}
+}
+</style>
+</head>
+
+<body>
+
+<div id="welcomeScreen">
+  <div class="welcome-box">
+    <h1>🏍️ Rider Tracker</h1>
+    <p>Allow audio, location and open full screen for best experience.</p>
+    <button onclick="startExperience()">🚀 Start Experience</button>
+  </div>
+</div>
+
+<div id="joinPopup" class="popup">
+  <div class="popup-box">
+    <h2>🏍️ Join Ride Group</h2>
+
+    <input id="popupName" placeholder="Enter your name">
+
+    <select id="popupRole">
+      <option value="Admin">👑 Admin</option>
+      <option value="Security">🛡️ Security</option>
+      <option value="Rider">🏍️ Rider</option>
+      <option value="Other">👤 Other</option>
+    </select>
+
+    <input id="customRole" placeholder="Enter custom tag" style="display:none">
+    <input id="groupCodeInput" placeholder="Enter group code">
+
+    <button onclick="createGroup()">Create New Group</button>
+    <button onclick="joinGroup()">Join Group</button>
+
+    <div id="qrBox" style="display:none;margin-top:12px">
+      <p>Scan QR to Join</p>
+      <div id="qrcode"></div>
+      <b id="groupCodeText"></b>
+    </div>
+  </div>
+</div>
+
+<div class="top-panel">
+  <h2>🏍️ Realtime Rider Tracker</h2>
+  <div id="groupInfo">Group: Not connected</div>
+  <div class="status" id="status">Status: Waiting...</div><br>
+  <button onclick="centerOnMe()">📍 My Location</button>
+  <button onclick="stopTracking()">Stop</button>
+</div>
+
+<div id="map"></div>
+
+<div class="rider-list">
+  <h3>Connected Riders</h3>
+  <div id="riderListBox">No riders connected</div>
+</div>
+
+<script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+<script src="https://unpkg.com/leaflet-routing-machine/dist/leaflet-routing-machine.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcodejs/qrcode.min.js"></script>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { getDatabase,ref,set,onValue,remove,onDisconnect } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+
+const firebaseConfig={
+apiKey:"AIzaSyAnYq7zNqvp3g_tZjz6C_o6scQqFZoBndM",
+authDomain:"tic-tac-toe-aura-2acca.firebaseapp.com",
+databaseURL:"https://tic-tac-toe-aura-2acca-default-rtdb.asia-southeast1.firebasedatabase.app",
+projectId:"tic-tac-toe-aura-2acca",
+storageBucket:"tic-tac-toe-aura-2acca.firebasestorage.app",
+messagingSenderId:"817242775194",
+appId:"1:817242775194:web:4d1d0967e5e1d7bd820923"
+};
+
+const app=initializeApp(firebaseConfig);
+const db=getDatabase(app);
+
+let riderId=localStorage.getItem("riderId")||"rider_"+Math.random().toString(36).substring(2,10);
+localStorage.setItem("riderId",riderId);
+
+let groupCode="",riderName="",riderRole="",watchId=null;
+let myLat=28.6139,myLng=77.2090,myMarker=null,routeControl=null;
+let riderMarkers={};
+
+const map=L.map("map").setView([myLat,myLng],13);
+L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19}).addTo(map);
+
+const myIcon=L.divIcon({html:"📍",className:"",iconSize:[35,35]});
+const riderIcon=L.divIcon({html:"🏍️",className:"",iconSize:[35,35]});
+
+window.startExperience = async function(){
+
+  try{
+
+    const el = document.documentElement;
+
+    if(el.requestFullscreen){
+      await el.requestFullscreen();
+    }
+    else if(el.webkitRequestFullscreen){
+      await el.webkitRequestFullscreen();
+    }
+    else if(el.msRequestFullscreen){
+      await el.msRequestFullscreen();
+    }
+
+  }catch(err){
+    console.log("Fullscreen not available", err);
+  }
+
+  document.getElementById("welcomeScreen").style.display = "none";
+
+  document.getElementById("joinPopup").style.display = "flex";
+
+};
+
+document.getElementById("popupRole").addEventListener("change",function(){
+document.getElementById("customRole").style.display=this.value==="Other"?"block":"none";
+});
+
+const qrGroup=new URLSearchParams(window.location.search).get("group");
+if(qrGroup) document.getElementById("groupCodeInput").value=qrGroup;
+
+window.createGroup=function(){
+setupUser();
+if(!riderName)return alert("Enter your name");
+
+groupCode="RIDE-"+Math.random().toString(36).substring(2,7).toUpperCase();
+document.getElementById("groupCodeText").innerText=groupCode;
+document.getElementById("qrBox").style.display="block";
+document.getElementById("qrcode").innerHTML="";
+
+new QRCode(document.getElementById("qrcode"),{
+text:window.location.href.split("?")[0]+"?group="+groupCode,
+width:160,height:160
+});
+
+setTimeout(()=>{
+document.getElementById("joinPopup").style.display="none";
+startTracking();
+},1200);
+};
+
+window.joinGroup=function(){
+setupUser();
+groupCode=document.getElementById("groupCodeInput").value.trim().toUpperCase();
+if(!riderName||!groupCode)return alert("Enter name and group code");
+document.getElementById("joinPopup").style.display="none";
+startTracking();
+};
+
+function setupUser(){
+riderName=document.getElementById("popupName").value.trim();
+riderRole=document.getElementById("popupRole").value;
+if(riderRole==="Other"){
+riderRole=document.getElementById("customRole").value.trim()||"Other";
+}
+}
+
+function startTracking(){
+if(!navigator.geolocation)return alert("GPS not supported");
+
+document.getElementById("groupInfo").innerText="Group: "+groupCode;
+document.getElementById("status").innerText="Status: Asking location permission...";
+
+const riderRef=ref(db,`rideGroups/${groupCode}/riders/${riderId}`);
+onDisconnect(riderRef).remove();
+
+watchId=navigator.geolocation.watchPosition(pos=>{
+myLat=pos.coords.latitude;
+myLng=pos.coords.longitude;
+const speedKmh=pos.coords.speed?Math.round(pos.coords.speed*3.6):0;
+
+if(!myMarker){
+myMarker=L.marker([myLat,myLng],{icon:myIcon})
+.addTo(map).bindPopup(`You<br>${riderName}<br>${riderRole}`);
+map.setView([myLat,myLng],16);
+}else{
+myMarker.setLatLng([myLat,myLng]);
+}
+
+set(riderRef,{
+id:riderId,name:riderName,role:riderRole,
+lat:myLat,lng:myLng,speed:speedKmh,updatedAt:Date.now()
+});
+
+document.getElementById("status").innerText=
+`Status: Live ✅ | ${riderRole} | Speed: ${speedKmh} km/h`;
+
+},()=>{
+document.getElementById("status").innerText="Status: Location denied ❌";
+},{enableHighAccuracy:true,maximumAge:1000,timeout:10000});
+
+listenRiders();
+}
+
+function listenRiders(){
+onValue(ref(db,`rideGroups/${groupCode}/riders`),snapshot=>{
+const riders=snapshot.val()||{};
+const ids=Object.keys(riders);
+const box=document.getElementById("riderListBox");
+box.innerHTML="";
+
+if(ids.length===0)box.innerHTML="No riders connected";
+
+ids.forEach(id=>{
+const r=riders[id];
+if(!r.lat||!r.lng)return;
+
+if(id!==riderId){
+if(!riderMarkers[id]){
+riderMarkers[id]=L.marker([r.lat,r.lng],{icon:riderIcon})
+.addTo(map).bindPopup(`<b>${r.name}</b><br>${getRoleBadge(r.role)}<br>${r.speed||0} km/h`);
+}else{
+riderMarkers[id].setLatLng([r.lat,r.lng]);
+riderMarkers[id].setPopupContent(`<b>${r.name}</b><br>${getRoleBadge(r.role)}<br>${r.speed||0} km/h`);
+}
+}
+
+const sec=Math.floor((Date.now()-r.updatedAt)/1000);
+const card=document.createElement("div");
+card.className="rider-card";
+card.innerHTML=`
+<b>${id===riderId?"You":r.name}</b><br>
+${getRoleBadge(r.role)}<br>
+Speed: ${r.speed||0} km/h<br>
+<small>Updated ${sec}s ago</small>
+<button onclick="showRoute(${r.lat},${r.lng})">Navigate</button>
+`;
+box.appendChild(card);
+});
+
+Object.keys(riderMarkers).forEach(id=>{
+if(!riders[id]){
+map.removeLayer(riderMarkers[id]);
+delete riderMarkers[id];
+}
+});
+});
+}
+
+function getRoleBadge(role){
+const badges={
+Admin:"👑 Admin",
+Security:"🛡️ Security",
+Rider:"🏍️ Rider",
+Other:"👤 Other"
+};
+return badges[role]||"👤 "+role;
+}
+
+window.showRoute=function(lat,lng){
+if(routeControl)map.removeControl(routeControl);
+routeControl=L.Routing.control({
+waypoints:[L.latLng(myLat,myLng),L.latLng(lat,lng)],
+routeWhileDragging:false,
+addWaypoints:false,
+showAlternatives:false
+}).addTo(map);
+};
+
+window.centerOnMe=function(){
+map.setView([myLat,myLng],17);
+};
+
+window.stopTracking=function(){
+if(watchId!==null){
+navigator.geolocation.clearWatch(watchId);
+watchId=null;
+}
+if(groupCode){
+remove(ref(db,`rideGroups/${groupCode}/riders/${riderId}`));
+}
+if(myMarker){
+map.removeLayer(myMarker);
+myMarker=null;
+}
+document.getElementById("status").innerText="Status: Stopped";
+};
+</script>
+
+</body>
+</html>
